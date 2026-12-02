@@ -4,6 +4,7 @@ import { createInitialLedgerState } from './seed.ts';
 const STORAGE_KEY = 'hisaab.ledger.v1';
 const DEVICE_KEY = 'hisaab.device.v1';
 const LOCAL_SYNC_EVENT = 'hisaab:ledger-sync';
+const LEGACY_DEMO_ROOM_ID = 'room-indiranagar-4bhk';
 
 export interface DeviceIdentityStore {
   claimedMemberByRoom: Record<string, string>;
@@ -28,11 +29,24 @@ function isValidLedgerState(data: unknown): data is LedgerState {
   const candidate = data as Partial<LedgerState>;
   return (
     Array.isArray(candidate.rooms) &&
-    candidate.rooms.length > 0 &&
     typeof candidate.activeRoomId === 'string' &&
     typeof candidate.viewerByRoom === 'object' &&
     candidate.viewerByRoom !== null
   );
+}
+
+function sanitizeLedgerState(state: LedgerState): LedgerState {
+  const rooms = state.rooms.filter((room) => room.id !== LEGACY_DEMO_ROOM_ID);
+  const viewerByRoom = { ...state.viewerByRoom };
+  delete viewerByRoom[LEGACY_DEMO_ROOM_ID];
+  const activeRoomId = rooms.some((room) => room.id === state.activeRoomId)
+    ? state.activeRoomId
+    : rooms[0]?.id ?? '';
+  return {
+    rooms,
+    activeRoomId,
+    viewerByRoom,
+  };
 }
 
 export function loadDeviceIdentity(): DeviceIdentityStore {
@@ -88,11 +102,11 @@ export const localLedgerAdapter: LedgerSyncAdapter = {
       if (raw) {
         const parsed: unknown = JSON.parse(raw);
         if (isValidLedgerState(parsed)) {
-          return parsed;
+          return sanitizeLedgerState(parsed);
         }
       }
     } catch {
-      // Fallback to clean seed state if storage is corrupted or unavailable
+      // Fallback to clean empty state if storage is corrupted or unavailable
     }
     const fallback = createInitialLedgerState();
     try {
@@ -125,7 +139,7 @@ export const localLedgerAdapter: LedgerSyncAdapter = {
       try {
         const parsed: unknown = JSON.parse(event.newValue);
         if (isValidLedgerState(parsed)) {
-          onChange(parsed);
+          onChange(sanitizeLedgerState(parsed));
         }
       } catch {
         // Ignore malformed storage payload
@@ -135,7 +149,7 @@ export const localLedgerAdapter: LedgerSyncAdapter = {
     const handleLocalSync = (event: Event) => {
       const customEvent = event as CustomEvent<LedgerState>;
       if (isValidLedgerState(customEvent.detail)) {
-        onChange(customEvent.detail);
+        onChange(sanitizeLedgerState(customEvent.detail));
       }
     };
 

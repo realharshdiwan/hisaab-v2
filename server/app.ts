@@ -7,7 +7,6 @@ import express, {
 import helmet from 'helmet';
 import { isValidAvatarUrl } from '../src/lib/avatar.ts';
 import { applyRoomAction } from '../src/lib/roomEngine.ts';
-import { DEMO_ROOM_ID } from '../src/lib/seed.ts';
 import { isValidUpiId } from '../src/lib/upi.ts';
 import type { GroupType, Member, Room, RoomActionPayload } from '../src/types/ledger.ts';
 import {
@@ -342,15 +341,6 @@ export function createApiApp({ store, onRoomUpdate }: ApiOptions) {
       const record = await store.getRoom(req.params.roomId);
       if (!record) {
         sendError(res, 404, 'Group room not found.');
-        return;
-      }
-      if (record.room.id === DEMO_ROOM_ID) {
-        sendError(
-          res,
-          403,
-          'The demo group is read-only. Create your own group to start adding bills.',
-          'DEMO_READ_ONLY'
-        );
         return;
       }
 

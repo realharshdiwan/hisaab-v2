@@ -3,42 +3,14 @@ import http from 'node:http';
 import path from 'node:path';
 import express from 'express';
 import { WebSocket, WebSocketServer } from 'ws';
-import { createSeedRoom, DEMO_INVITE_KEY, DEMO_MEMBER_PINS, DEMO_ROOM_ID } from './src/lib/seed.ts';
 import type { Room } from './src/types/ledger.ts';
 import { createApiApp, sanitizeRoom } from './server/app.ts';
-import { hashPin, safeEqual } from './server/security.ts';
+import { safeEqual } from './server/security.ts';
 import { createStore, type Store } from './server/store.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD =
   process.env.NODE_ENV === 'production' || process.argv.includes('--prod');
-
-/**
- * The demo room is public and read-only. It is seeded once and always uses the
- * same invite key so every device can open it, while real groups get a random
- * 24-byte key.
- */
-async function ensureDemoRoom(store: Store): Promise<void> {
-  const existing = await store.getRoom(DEMO_ROOM_ID);
-  const room = existing?.room ?? createSeedRoom();
-  const pinHashes = { ...(existing?.pinHashes ?? {}) };
-  let changed = !existing || existing.inviteKey !== DEMO_INVITE_KEY;
-
-  for (const [memberId, pin] of Object.entries(DEMO_MEMBER_PINS)) {
-    if (!pinHashes[memberId]) {
-      pinHashes[memberId] = hashPin(pin);
-      changed = true;
-    }
-  }
-
-  if (changed) {
-    await store.saveRoom({
-      room,
-      inviteKey: DEMO_INVITE_KEY,
-      pinHashes,
-    });
-  }
-}
 
 interface AuthorizedRoom {
   room: Room;
@@ -79,7 +51,6 @@ async function authorizeRoom(
 
 async function startServer() {
   const store = await createStore();
-  await ensureDemoRoom(store);
 
   const app = express();
   const server = http.createServer(app);

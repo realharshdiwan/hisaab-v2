@@ -18,7 +18,7 @@ import {
   splitProportionalPaise,
 } from './money.ts';
 import { applyRoomAction } from './roomEngine.ts';
-import { createSeedRoom } from './seed.ts';
+import { createInitialLedgerState } from './seed.ts';
 import {
   calculateMemberBalances,
   getPendingSettlementsForPair,
@@ -31,7 +31,58 @@ import {
   formatWhatsAppSummary,
   isValidUpiId,
 } from './upi.ts';
-import type { Expense, Member, Settlement } from '../types/ledger.ts';
+import type { Expense, Member, Room, Settlement } from '../types/ledger.ts';
+
+function makeTestRoom(): Room {
+  return {
+    id: 'room-test',
+    name: 'Flat 4B',
+    groupType: 'flat',
+    ownerId: 'm-arjun',
+    members: [
+      { id: 'm-arjun', name: 'Arjun', upiId: 'arjun@okicici', hasPin: true },
+      { id: 'm-rohan', name: 'Rohan', upiId: 'rohan@okhdfcbank', hasPin: true },
+      { id: 'm-kabir', name: 'Kabir', upiId: 'kabir@ybl', hasPin: true },
+      { id: 'm-dev', name: 'Dev', hasPin: true },
+    ],
+    expenses: [
+      {
+        id: 'exp-1',
+        roomId: 'room-test',
+        title: 'Groceries',
+        mode: 'quick',
+        totalPaise: 73400,
+        paidBy: 'm-arjun',
+        sharedBy: ['m-arjun', 'm-kabir'],
+        createdAt: '2026-12-01T10:00:00.000Z',
+        createdBy: 'm-arjun',
+      },
+      {
+        id: 'exp-2',
+        roomId: 'room-test',
+        title: 'Wi-Fi & Electricity',
+        mode: 'quick',
+        totalPaise: 123800,
+        paidBy: 'm-dev',
+        sharedBy: ['m-rohan', 'm-dev'],
+        createdAt: '2026-12-01T11:00:00.000Z',
+        createdBy: 'm-dev',
+      },
+    ],
+    settlements: [],
+    auditLogs: [],
+    createdAt: '2026-12-01T09:00:00.000Z',
+    updatedAt: '2026-12-01T11:00:00.000Z',
+  };
+}
+
+test('createInitialLedgerState starts empty with no demo rooms', () => {
+  assert.deepEqual(createInitialLedgerState(), {
+    rooms: [],
+    activeRoomId: '',
+    viewerByRoom: {},
+  });
+});
 
 test('rupeesToPaise converts decimal strings without floating-point drift', () => {
   assert.equal(rupeesToPaise('100.50'), 10050);
@@ -122,7 +173,7 @@ test('decoupled payer vs consumers and zero-sum net balances invariant', () => {
 });
 
 test('pending settlements do not clear balances until confirmed by creditor', () => {
-  const seed = createSeedRoom();
+  const seed = makeTestRoom();
   // Seed: Kabir owes Arjun ₹367 (36700 paise)
 
   // 1. Bystander (Dev) cannot initiate Kabir -> Arjun settlement
@@ -207,7 +258,7 @@ test('pending settlements do not clear balances until confirmed by creditor', ()
 });
 
 test('creditor rejection restores full unpending state and logs reason in audit entry', () => {
-  const seed = createSeedRoom();
+  const seed = makeTestRoom();
   const initiated = applyRoomAction(seed, {
     type: 'settlement:initiate',
     actorId: 'm-rohan',
@@ -247,7 +298,7 @@ test('creditor rejection restores full unpending state and logs reason in audit 
 });
 
 test('settlement:nudge logs audit entry and rejects non-creditor actors', () => {
-  const seed = createSeedRoom();
+  const seed = makeTestRoom();
   const invalid = applyRoomAction(seed, {
     type: 'settlement:nudge',
     actorId: 'm-kabir',
@@ -271,7 +322,7 @@ test('settlement:nudge logs audit entry and rejects non-creditor actors', () => 
 });
 
 test('room:update requires 4-digit PINs for newly added members and member:set_pin requires 4 digits', () => {
-  const seed = createSeedRoom();
+  const seed = makeTestRoom();
   const missingPin = applyRoomAction(seed, {
     type: 'room:update',
     actorId: 'm-arjun',
@@ -317,11 +368,11 @@ test('UPI URI builder, validator, INR formatting, WhatsApp summary & nudge', () 
     upiId: 'arjun@okicici',
     payeeName: 'Arjun Sharma',
     amountPaise: 36750,
-    note: 'Hisaab Indiranagar 4BHK',
+    note: 'Hisaab Flat 4B',
   });
   assert.equal(
     uri,
-    'upi://pay?pa=arjun@okicici&pn=Arjun%20Sharma&am=367.50&cu=INR&tn=Hisaab%20Indiranagar%204BHK'
+    'upi://pay?pa=arjun@okicici&pn=Arjun%20Sharma&am=367.50&cu=INR&tn=Hisaab%20Flat%204B'
   );
   assert.equal(
     buildUpiAppUri('gpay', {
@@ -355,11 +406,11 @@ test('UPI URI builder, validator, INR formatting, WhatsApp summary & nudge', () 
   assert.equal(formatINR(6333), '₹63.33');
   assert.equal(formatINR(-45000), '-₹450');
 
-  const seed = createSeedRoom();
+  const seed = makeTestRoom();
   const balances = calculateMemberBalances(seed.members, seed.expenses, []);
   const transfers = simplifyDebts(balances);
   const summary = formatWhatsAppSummary(seed, transfers);
-  assert.match(summary, /Indiranagar 4BHK/);
+  assert.match(summary, /Flat 4B/);
 
   const nudge = buildWhatsAppNudgeText({
     roomName: 'Goa Trip',
@@ -374,7 +425,7 @@ test('UPI URI builder, validator, INR formatting, WhatsApp summary & nudge', () 
 });
 
 test('simplifyDebts zeroes out balances when all transfers are confirmed', () => {
-  const seed = createSeedRoom();
+  const seed = makeTestRoom();
   const initialBalances = calculateMemberBalances(
     seed.members,
     seed.expenses,
@@ -405,7 +456,7 @@ test('simplifyDebts zeroes out balances when all transfers are confirmed', () =>
 });
 
 test('quick exact and shares splits compute zero-drift paise and validate totals', () => {
-  const seed = createSeedRoom();
+  const seed = makeTestRoom();
 
   // Mismatched exact split fails validation
   const badExact = applyRoomAction(seed, {
@@ -477,7 +528,7 @@ test('quick exact and shares splits compute zero-drift paise and validate totals
 });
 
 test('room:update rejects duplicate member names case-insensitively', () => {
-  const seed = createSeedRoom();
+  const seed = makeTestRoom();
   const dup = applyRoomAction(seed, {
     type: 'room:update',
     actorId: 'm-arjun',
@@ -507,7 +558,7 @@ test('avatar helpers handle emojis, multi-word initials, editorial tones, and sa
   assert.equal(isValidAvatarUrl('https://evil.example/tracker.png'), false);
   assert.equal(isValidAvatarUrl(''), false);
 
-  const seed = createSeedRoom();
+  const seed = makeTestRoom();
 
   // Another member cannot overwrite Arjun's photo
   const forbidden = applyRoomAction(seed, {
@@ -545,7 +596,7 @@ test('avatar helpers handle emojis, multi-word initials, editorial tones, and sa
   const afterRoomEdit = applyRoomAction(updated.room, {
     type: 'room:update',
     actorId: 'm-arjun',
-    name: 'Indiranagar 4BHK Updated',
+    name: 'Flat 4B Updated',
     groupType: 'flat',
     members: updated.room.members.map((m) => ({ ...m, avatarUrl: undefined })),
   });

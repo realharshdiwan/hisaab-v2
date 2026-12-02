@@ -44,6 +44,17 @@ async function readJson<T>(res: Response): Promise<T | null> {
   }
 }
 
+export async function checkApiHealth(): Promise<boolean> {
+  try {
+    const res = await fetch('/api/health', { cache: 'no-store' });
+    if (!res.ok) return false;
+    const data = await readJson<{ ok?: boolean }>(res);
+    return Boolean(data?.ok);
+  } catch {
+    return false;
+  }
+}
+
 export async function fetchRoomById(
   roomId: string,
   access?: RoomAccess
@@ -217,10 +228,26 @@ export function subscribeToRoomSocket(
   onRoomUpdate: (room: Room) => void
 ): () => void {
   if (typeof window === 'undefined') return () => {};
+  if (!access.inviteKey && !access.seatToken) return () => {};
 
   let closed = false;
   let socket: WebSocket | null = null;
   let reconnectTimer: number | null = null;
+  let pollTimer: number | null = null;
+  let everOpened = false;
+  let failedConnectAttempts = 0;
+
+  const startPollingFallback = () => {
+    if (pollTimer !== null || closed) return;
+    pollTimer = window.setInterval(() => {
+      if (closed || document.visibilityState === 'hidden') return;
+      void fetchRoomById(roomId, access).then((res) => {
+        if (!closed && res.ok) {
+          onRoomUpdate(res.room);
+        }
+      });
+    }, 10000);
+  };
 
   const connect = () => {
     if (closed) return;
@@ -229,9 +256,16 @@ export function subscribeToRoomSocket(
     if (access.inviteKey) params.set('key', access.inviteKey);
     if (access.seatToken) params.set('token', access.seatToken);
     const wsUrl = `${protocol}//${window.location.host}/ws?${params.toString()}`;
-    socket = new WebSocket(wsUrl);
+    try {
+      socket = new WebSocket(wsUrl);
+    } catch {
+      startPollingFallback();
+      return;
+    }
 
     socket.onopen = () => {
+      everOpened = true;
+      failedConnectAttempts = 0;
       socket?.send(
         JSON.stringify({
           type: 'join',
@@ -258,7 +292,16 @@ export function subscribeToRoomSocket(
 
     socket.onclose = () => {
       if (closed) return;
-      reconnectTimer = window.setTimeout(connect, 1800);
+      if (!everOpened) {
+        failedConnectAttempts += 1;
+        // On serverless hosts (e.g. Vercel) without WebSocket upgrades, fall back to polling cleanly.
+        if (failedConnectAttempts >= 2) {
+          startPollingFallback();
+          return;
+        }
+      }
+      const delay = Math.min(30000, 1800 * Math.pow(2, failedConnectAttempts));
+      reconnectTimer = window.setTimeout(connect, delay);
     };
   };
 
@@ -268,6 +311,9 @@ export function subscribeToRoomSocket(
     closed = true;
     if (reconnectTimer !== null) {
       window.clearTimeout(reconnectTimer);
+    }
+    if (pollTimer !== null) {
+      window.clearInterval(pollTimer);
     }
     socket?.close();
   };

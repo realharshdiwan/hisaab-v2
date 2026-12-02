@@ -36,11 +36,7 @@
    ```
 4. Open `http://localhost:3000`.
 
-The app is a single Node server. A static-only or frontend-only host cannot serve `/api/*` or `/ws`, so group creation and sign-in will fail there.
-
-### Demo group
-
-The seeded “Indiranagar 4BHK” group is public and **read-only**. Its PINs (`1111`–`4444`) are published in `src/lib/seed.ts` on purpose. Every other group gets a random invite key and private PINs.
+The app supports both a single Node server (Express + Vite + WebSockets) and Vercel serverless functions (`api/[...route].ts` + `vercel.json`) with automatic polling fallback.
 
 ## Scripts
 
@@ -52,7 +48,8 @@ The seeded “Indiranagar 4BHK” group is public and **read-only**. Its PINs (`
 
 ## Production notes
 
-- Use a long-lived Node host (Render, Railway, Fly.io, a VPS). Serverless hosts that drop WebSockets or ephemeral files are not a good fit unless you use Supabase for storage.
+- **Vercel / Serverless:** `vercel.json` routes `/api/*` to `api/[...route].ts` and serves the built SPA from `dist/`. Configure `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in Vercel environment variables for persistent storage across function invocations (without Supabase, serverless functions fall back to ephemeral `/tmp` storage). The client automatically switches from WebSockets to polling when deployed on serverless hosts.
+- **Node host (Render, Railway, Fly.io, VPS):** Run `npm run build && npm start` for long-lived WebSocket support alongside `/api/*`.
 - Set `TRUST_PROXY=1` when behind a reverse proxy so PIN rate limiting sees the real client IP.
 - Sessions expire after `SESSION_TTL_DAYS` (default 30). Changing a PIN revokes that member's other sessions.
 - The server never exposes PIN hashes, invite keys, or service-role credentials to the browser.

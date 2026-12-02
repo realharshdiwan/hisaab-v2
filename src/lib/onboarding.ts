@@ -13,8 +13,8 @@ export const GROUP_TYPE_OPTIONS: GroupTypeOption[] = [
   {
     id: 'flat',
     label: 'Flat',
-    placeholder: 'e.g., Indiranagar 4BHK',
-    suggestions: ['Indiranagar 4BHK', 'Koramangala 3BHK', 'HSR Flat'],
+    placeholder: 'e.g., Flat 4B',
+    suggestions: ['Flat 4B', '3BHK Flat', 'Shared Apartment'],
   },
   {
     id: 'trip',

@@ -15,12 +15,10 @@ import {
 } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { compressImageFileToAvatarDataUrl } from '../lib/avatar.ts';
-import { formatINR } from '../lib/money.ts';
 import { GROUP_TYPE_OPTIONS, generateSeatPin } from '../lib/onboarding.ts';
-import { DEMO_MEMBER_PINS } from '../lib/seed.ts';
 import { createId } from '../lib/storage.ts';
 import { isValidUpiId } from '../lib/upi.ts';
-import type { GroupType, Member, MemberBalance } from '../types/ledger.ts';
+import type { GroupType } from '../types/ledger.ts';
 import { MemberAvatar } from './MemberAvatar.tsx';
 
 export type OnboardingStartStep = 'welcome' | 'create-group';
@@ -34,14 +32,7 @@ interface FriendDraft {
 
 interface OnboardingModalProps {
   initialStep?: OnboardingStartStep;
-  demoRoomName: string;
-  demoMembers: Member[];
-  demoBalances: MemberBalance[];
   onClose: () => void;
-  onQuickEnterDemo: (
-    memberId: string,
-    pin: string
-  ) => Promise<{ ok: boolean; error?: string }>;
   onCreateRoom: (created: {
     name: string;
     groupType: GroupType;
@@ -57,18 +48,12 @@ interface OnboardingModalProps {
 
 export function OnboardingModal({
   initialStep = 'welcome',
-  demoRoomName,
-  demoMembers,
-  demoBalances,
   onClose,
-  onQuickEnterDemo,
   onCreateRoom,
 }: OnboardingModalProps) {
   const [step, setStep] = useState<'welcome' | 'create-group' | 'create-members'>(
     initialStep
   );
-  const [enteringMemberId, setEnteringMemberId] = useState<string | null>(null);
-  const [demoError, setDemoError] = useState<string | null>(null);
 
   // Step 1: Group & Creator Seat
   const [groupType, setGroupType] = useState<GroupType>('flat');
@@ -90,23 +75,8 @@ export function OnboardingModal({
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const balanceById = new Map<string, number>(
-    demoBalances.map((b) => [b.memberId, b.netPaise])
-  );
   const activeTypeOption =
     GROUP_TYPE_OPTIONS.find((t) => t.id === groupType) ?? GROUP_TYPE_OPTIONS[0];
-
-  const handleDemoTap = async (member: Member) => {
-    const demoPin = DEMO_MEMBER_PINS[member.id];
-    if (!demoPin) return;
-    setDemoError(null);
-    setEnteringMemberId(member.id);
-    const res = await onQuickEnterDemo(member.id, demoPin);
-    setEnteringMemberId(null);
-    if (!res.ok) {
-      setDemoError(res.error ?? 'Could not unlock demo seat.');
-    }
-  };
 
   const handleCreatorAvatarChange = async (
     e: React.ChangeEvent<HTMLInputElement>
@@ -220,7 +190,7 @@ export function OnboardingModal({
         return;
       }
       if (!/^\d{4}$/.test(pin)) {
-        setFormError(`Set a 4-digit PIN for "${name}" (or tap Auto-fill PINs).`);
+        setFormError(`Set a 4-digit PIN for "${name}" (or tap Shuffle PINs).`);
         return;
       }
       membersPayload.push({
@@ -357,72 +327,23 @@ export function OnboardingModal({
               </span>
             </button>
 
-            {/* Secondary Path: 1-Tap Demo Entry */}
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-xs font-semibold text-[#111111]">
-                  Or jump into the live demo ({demoRoomName})
-                </p>
-                <span className="text-[11px] text-[#666666]">1-tap sign in</span>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                {demoMembers.map((member) => {
-                  const netPaise = balanceById.get(member.id) ?? 0;
-                  const isBusy = enteringMemberId === member.id;
-                  return (
-                    <button
-                      key={member.id}
-                      type="button"
-                      disabled={Boolean(enteringMemberId)}
-                      onClick={() => void handleDemoTap(member)}
-                      className="flex min-h-[54px] items-center gap-2.5 rounded-2xl border border-[#E7E5DF] bg-white px-3 py-2 text-left transition-colors hover:border-[#111111] hover:bg-[#F6F6F3] disabled:opacity-60"
-                    >
-                      <MemberAvatar
-                        name={member.name}
-                        avatarUrl={member.avatarUrl}
-                        memberId={member.id}
-                        size="sm"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-xs font-semibold text-[#111111]">
-                          {isBusy ? 'Entering...' : member.name}
-                        </p>
-                        <p
-                          className={`font-mono-nums truncate text-[11px] ${
-                            netPaise > 0
-                              ? 'text-[#15803D]'
-                              : netPaise < 0
-                              ? 'text-[#B91C1C]'
-                              : 'text-[#666666]'
-                          }`}
-                        >
-                          {netPaise > 0
-                            ? `Owed ${formatINR(netPaise)}`
-                            : netPaise < 0
-                            ? `Owes ${formatINR(Math.abs(netPaise))}`
-                            : 'Squared'}
-                        </p>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {demoError && (
-                <p role="alert" className="text-xs font-medium text-[#B91C1C]">
-                  {demoError}
-                </p>
-              )}
-
-              <button
-                type="button"
-                onClick={onClose}
-                className="min-h-[40px] w-full text-center text-xs font-medium text-[#666666] hover:text-[#111111]"
-              >
-                Just browsing — preview demo read-only
-              </button>
+            {/* Invite Link Guidance */}
+            <div className="space-y-3 rounded-2xl border border-[#E7E5DF] bg-[#F6F6F3] p-4">
+              <p className="text-xs font-semibold text-[#111111]">
+                Joining a friend&apos;s group?
+              </p>
+              <p className="text-xs leading-relaxed text-[#666666]">
+                Ask them to tap <span className="font-semibold text-[#111111]">Share Link</span> in their group and send it on WhatsApp. Opening that link takes you straight into the shared ledger.
+              </p>
             </div>
+
+            <button
+              type="button"
+              onClick={onClose}
+              className="min-h-[40px] w-full text-center text-xs font-medium text-[#666666] hover:text-[#111111]"
+            >
+              Close
+            </button>
           </div>
         )}
 

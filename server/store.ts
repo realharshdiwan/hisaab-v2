@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { Room } from '../src/types/ledger.ts';
@@ -42,9 +43,11 @@ export interface Store {
   clearPinAttempt(key: string): Promise<void>;
 }
 
-const DATA_DIR = path.resolve(
-  process.env.HISAAB_DATA_DIR ?? path.join(process.cwd(), '.data')
-);
+const DEFAULT_DATA_DIR =
+  process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME
+    ? path.join(os.tmpdir(), 'hisaab-data')
+    : path.join(process.cwd(), '.data');
+const DATA_DIR = path.resolve(process.env.HISAAB_DATA_DIR ?? DEFAULT_DATA_DIR);
 const STORE_PATH = path.join(DATA_DIR, 'hisaab-store.json');
 const SESSION_TTL_MS =
   Math.max(1, Number(process.env.SESSION_TTL_DAYS) || 30) * 24 * 60 * 60 * 1000;
@@ -89,6 +92,7 @@ function migratePersistedStore(raw: unknown): PersistedStore {
   const rooms = candidate.rooms ?? {};
   for (const [roomId, room] of Object.entries(rooms)) {
     if (!room || typeof room !== 'object') continue;
+    if (roomId === 'room-indiranagar-4bhk') continue;
     next.rooms[roomId] = {
       ...room,
       ownerId: room.ownerId ?? room.members?.[0]?.id,

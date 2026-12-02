@@ -5,6 +5,7 @@ import type { Member } from '../types/ledger.ts';
 
 interface GroupSetupChecklistProps {
   roomId: string;
+  inviteKey?: string;
   roomName: string;
   claimedMember: Member;
   allMembers: Member[];
@@ -16,6 +17,7 @@ interface GroupSetupChecklistProps {
 
 export function GroupSetupChecklist({
   roomId,
+  inviteKey,
   roomName,
   claimedMember,
   allMembers,
@@ -31,6 +33,9 @@ export function GroupSetupChecklist({
   const handleCopyInvite = async () => {
     const url = new URL(window.location.href);
     url.searchParams.set('room', roomId);
+    if (inviteKey) {
+      url.searchParams.set('key', inviteKey);
+    }
     const roomUrl = url.toString();
 
     const pinList = createdPins

@@ -20,13 +20,13 @@ import {
   markOnboardingCompleted,
 } from './lib/onboarding.ts';
 import {
+  checkApiHealth,
   createRemoteRoom,
   dispatchRoomAction,
   fetchRoomById,
   subscribeToRoomSocket,
   verifyMemberPin,
 } from './lib/realtimeClient.ts';
-import { DEMO_INVITE_KEY, DEMO_ROOM_ID } from './lib/seed.ts';
 import {
   calculateMemberBalances,
   getPendingSettlementsForPair,
@@ -90,8 +90,7 @@ function accessForRoom(
     : undefined;
   const inviteKey =
     identity.inviteKeysByRoom[roomId] ??
-    (urlRoomId === roomId && urlKey ? urlKey : undefined) ??
-    (roomId === DEMO_ROOM_ID ? DEMO_INVITE_KEY : undefined);
+    (urlRoomId === roomId && urlKey ? urlKey : undefined);
   return { inviteKey, seatToken };
 }
 
@@ -195,27 +194,30 @@ export default function App() {
       const local = localLedgerAdapter.loadState();
       const roomIds = new Set(local.rooms.map((room) => room.id));
       if (urlRoomId) roomIds.add(urlRoomId);
-      roomIds.add(DEMO_ROOM_ID);
 
-      const results = await Promise.all(
-        Array.from(roomIds).map(async (roomId) => ({
-          roomId,
-          result: await fetchRoomById(
+      const [healthOk, results] = await Promise.all([
+        checkApiHealth(),
+        Promise.all(
+          Array.from(roomIds).map(async (roomId) => ({
             roomId,
-            accessForRoom(roomId, identity, urlRoomId, urlKey)
-          ),
-        }))
-      );
+            result: await fetchRoomById(
+              roomId,
+              accessForRoom(roomId, identity, urlRoomId, urlKey)
+            ),
+          }))
+        ),
+      ]);
       if (cancelled) return;
 
       const fetchedRooms: Room[] = [];
+      const missingRoomIds = new Set<string>();
       const nextInviteKeys = { ...identity.inviteKeysByRoom };
       let firstError: string | null = null;
-      let anySuccess = false;
+      let anyRoomFetched = false;
 
       for (const { roomId, result } of results) {
         if (result.ok) {
-          anySuccess = true;
+          anyRoomFetched = true;
           fetchedRooms.push(result.room);
           if (
             result.inviteKey &&
@@ -224,12 +226,17 @@ export default function App() {
             nextInviteKeys[roomId] = result.inviteKey;
             identityChanged = true;
           }
-        } else if (roomId === urlRoomId && result.status !== 404) {
+        } else if (result.status === 404) {
+          missingRoomIds.add(roomId);
+          if (roomId === urlRoomId) {
+            firstError = 'Group not found. Check the invite link or start a new group.';
+          }
+        } else if (roomId === urlRoomId) {
           firstError = result.error;
         }
       }
 
-      setBackendOffline(!anySuccess);
+      setBackendOffline(!(healthOk || anyRoomFetched));
       if (firstError) setActionError(firstError);
 
       if (identityChanged) {
@@ -241,10 +248,17 @@ export default function App() {
         if (!cancelled) setDeviceIdentity(nextIdentity);
       }
 
-      if (fetchedRooms.length === 0) return;
+      if (fetchedRooms.length === 0 && !(healthOk && missingRoomIds.size > 0)) {
+        return;
+      }
 
       setLedger((prev) => {
-        const byId = new Map(prev.rooms.map((room) => [room.id, room]));
+        const byId = new Map<string, Room>();
+        for (const room of prev.rooms) {
+          if (!healthOk || !missingRoomIds.has(room.id)) {
+            byId.set(room.id, room);
+          }
+        }
         for (const room of fetchedRooms) byId.set(room.id, room);
         const rooms = Array.from(byId.values());
         const targetId =
@@ -252,7 +266,7 @@ export default function App() {
             ? urlRoomId
             : byId.has(prev.activeRoomId)
             ? prev.activeRoomId
-            : rooms[0].id;
+            : rooms[0]?.id ?? '';
 
         const next: LedgerState = {
           ...prev,
@@ -266,23 +280,34 @@ export default function App() {
 
     void hydrate();
 
+    const handleOnline = () => {
+      void checkApiHealth().then((ok) => {
+        if (!cancelled && ok) setBackendOffline(false);
+      });
+    };
+    window.addEventListener('online', handleOnline);
+
     const unsubLocal = localLedgerAdapter.subscribe((nextState) => {
       setLedger(nextState);
     });
 
     return () => {
       cancelled = true;
+      window.removeEventListener('online', handleOnline);
       unsubLocal();
     };
   }, []);
 
-  const activeRoom = useMemo(() => {
+  const activeRoom: Room | null = useMemo(() => {
     return (
-      ledger.rooms.find((r) => r.id === ledger.activeRoomId) ?? ledger.rooms[0]
+      ledger.rooms.find((r) => r.id === ledger.activeRoomId) ??
+      ledger.rooms[0] ??
+      null
     );
   }, [ledger.rooms, ledger.activeRoomId]);
 
   const claimedMemberId = useMemo(() => {
+    if (!activeRoom) return null;
     const claimed = deviceIdentity.claimedMemberByRoom[activeRoom.id];
     const token = claimed
       ? deviceIdentity.seatTokensByRoom[activeRoom.id]?.[claimed]
@@ -298,6 +323,7 @@ export default function App() {
   }, [deviceIdentity, activeRoom]);
 
   const viewerId = useMemo(() => {
+    if (!activeRoom) return '';
     const saved = ledger.viewerByRoom[activeRoom.id];
     if (saved && activeRoom.members.some((m) => m.id === saved)) {
       return saved;
@@ -307,14 +333,14 @@ export default function App() {
   }, [ledger.viewerByRoom, activeRoom, claimedMemberId]);
 
   const isPreviewOnly = !claimedMemberId || viewerId !== claimedMemberId;
-  const isDemoRoom = activeRoom.id === DEMO_ROOM_ID;
 
-  const activeInviteKey =
-    deviceIdentity.inviteKeysByRoom[activeRoom.id] ??
-    (isDemoRoom ? DEMO_INVITE_KEY : undefined);
-  const activeSeatToken = claimedMemberId
-    ? deviceIdentity.seatTokensByRoom[activeRoom.id]?.[claimedMemberId]
+  const activeInviteKey = activeRoom
+    ? deviceIdentity.inviteKeysByRoom[activeRoom.id]
     : undefined;
+  const activeSeatToken =
+    activeRoom && claimedMemberId
+      ? deviceIdentity.seatTokensByRoom[activeRoom.id]?.[claimedMemberId]
+      : undefined;
 
   useEffect(() => {
     if (!activeRoom?.id) return;
@@ -334,24 +360,32 @@ export default function App() {
 
   const balances = useMemo(
     () =>
-      calculateMemberBalances(
-        activeRoom.members,
-        activeRoom.expenses,
-        activeRoom.settlements
-      ),
-    [activeRoom.members, activeRoom.expenses, activeRoom.settlements]
+      activeRoom
+        ? calculateMemberBalances(
+            activeRoom.members,
+            activeRoom.expenses,
+            activeRoom.settlements
+          )
+        : [],
+    [activeRoom]
   );
 
   const transfers = useMemo(() => simplifyDebts(balances), [balances]);
 
   const totalGroupSpendPaise = useMemo(
-    () => activeRoom.expenses.reduce((sum, e) => sum + e.totalPaise, 0),
-    [activeRoom.expenses]
+    () =>
+      activeRoom
+        ? activeRoom.expenses.reduce((sum, e) => sum + e.totalPaise, 0)
+        : 0,
+    [activeRoom]
   );
 
   const runAction = async (
     action: RoomActionPayload
   ): Promise<{ ok: boolean; error?: string }> => {
+    if (!activeRoom) {
+      return { ok: false, error: 'Create or open a group first.' };
+    }
     setActionError(null);
     const seatKey = `${activeRoom.id}:${action.actorId}`;
     const cachedPin = pinCache[seatKey];
@@ -396,6 +430,7 @@ export default function App() {
   };
 
   const handleChangeViewer = (nextMemberId: string) => {
+    if (!activeRoom) return;
     setActionError(null);
     setLedger((prev) => {
       const next: LedgerState = {
@@ -419,11 +454,14 @@ export default function App() {
       (roomIdOverride
         ? ledger.rooms.find((r) => r.id === roomIdOverride)
         : undefined) ?? activeRoom;
+    if (!targetRoom) return { ok: false, error: 'Group not found.' };
     const member = targetRoom.members.find((m) => m.id === memberId);
     if (!member) return { ok: false, error: 'Member not found.' };
     const targetInviteKey = accessForRoom(
       targetRoom.id,
-      deviceIdentity
+      deviceIdentity,
+      getRoomIdFromUrl(),
+      getInviteKeyFromUrl()
     ).inviteKey;
     if (!targetInviteKey) {
       return {
@@ -613,6 +651,7 @@ export default function App() {
   };
 
   const handleCopyWhatsApp = async () => {
+    if (!activeRoom) return;
     const summaryText = formatWhatsAppSummary(activeRoom, transfers);
     try {
       await navigator.clipboard.writeText(summaryText);
@@ -626,7 +665,7 @@ export default function App() {
   };
 
   const handleShareLink = async () => {
-    if (!activeInviteKey) {
+    if (!activeRoom || !activeInviteKey) {
       setActionError(
         'Invite link is unavailable. Reconnect and reopen the group, then try again.'
       );
@@ -651,6 +690,9 @@ export default function App() {
     members: Member[];
     newMemberPins?: Record<string, string>;
   }): Promise<{ ok: boolean; error?: string }> => {
+    if (!activeRoom) {
+      return { ok: false, error: 'Select a group first.' };
+    }
     if (!claimedMemberId) {
       return { ok: false, error: 'Unlock your seat first to edit group settings.' };
     }
@@ -770,9 +812,7 @@ export default function App() {
     }
     syncRoomIdToUrl(
       roomId,
-      res.inviteKey ??
-        deviceIdentity.inviteKeysByRoom[roomId] ??
-        (roomId === DEMO_ROOM_ID ? DEMO_INVITE_KEY : undefined)
+      res.inviteKey ?? deviceIdentity.inviteKeysByRoom[roomId]
     );
     setLedger((prev) => {
       const exists = prev.rooms.some((r) => r.id === remote.id);
@@ -794,6 +834,7 @@ export default function App() {
     currentPin?: string;
     newPin: string;
   }): Promise<{ ok: boolean; error?: string }> => {
+    if (!activeRoom) return { ok: false, error: 'No active group.' };
     const seatToken =
       deviceIdentity.seatTokensByRoom[activeRoom.id]?.[payload.memberId];
     const res = await dispatchRoomAction(activeRoom.id, {
@@ -816,33 +857,37 @@ export default function App() {
     return { ok: true };
   };
 
-  const settleFromMember = settleModalState
-    ? activeRoom.members.find(
-        (m) => m.id === settleModalState.transfer.fromMemberId
-      )
-    : undefined;
-  const settleToMember = settleModalState
-    ? activeRoom.members.find(
-        (m) => m.id === settleModalState.transfer.toMemberId
-      )
-    : undefined;
+  const settleFromMember =
+    activeRoom && settleModalState
+      ? activeRoom.members.find(
+          (m) => m.id === settleModalState.transfer.fromMemberId
+        )
+      : undefined;
+  const settleToMember =
+    activeRoom && settleModalState
+      ? activeRoom.members.find(
+          (m) => m.id === settleModalState.transfer.toMemberId
+        )
+      : undefined;
 
   const settleMaxAllowablePaise = useMemo(() => {
-    if (!settleModalState) return 0;
+    if (!activeRoom || !settleModalState) return 0;
     const { totalPendingPaise } = getPendingSettlementsForPair(
       activeRoom.settlements,
       settleModalState.transfer.fromMemberId,
       settleModalState.transfer.toMemberId
     );
     return Math.max(0, settleModalState.transfer.amountPaise - totalPendingPaise);
-  }, [settleModalState, activeRoom.settlements]);
+  }, [activeRoom, settleModalState]);
 
-  const nudgeFromMember = nudgingTransfer
-    ? activeRoom.members.find((m) => m.id === nudgingTransfer.fromMemberId)
-    : undefined;
-  const nudgeToMember = nudgingTransfer
-    ? activeRoom.members.find((m) => m.id === nudgingTransfer.toMemberId)
-    : undefined;
+  const nudgeFromMember =
+    activeRoom && nudgingTransfer
+      ? activeRoom.members.find((m) => m.id === nudgingTransfer.fromMemberId)
+      : undefined;
+  const nudgeToMember =
+    activeRoom && nudgingTransfer
+      ? activeRoom.members.find((m) => m.id === nudgingTransfer.toMemberId)
+      : undefined;
 
   const isAnyModalOpen =
     expenseSheetOpen ||
@@ -872,12 +917,13 @@ export default function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isAnyModalOpen, onboardingStep]);
 
-  const claimedMemberObj = claimedMemberId
-    ? activeRoom.members.find((m) => m.id === claimedMemberId)
-    : undefined;
+  const claimedMemberObj =
+    activeRoom && claimedMemberId
+      ? activeRoom.members.find((m) => m.id === claimedMemberId)
+      : undefined;
 
   const handlePrimaryCtaClick = () => {
-    if (isDemoRoom) {
+    if (!activeRoom) {
       setOnboardingStep('create-group');
       return;
     }
@@ -892,30 +938,16 @@ export default function App() {
     setExpenseSheetOpen(true);
   };
 
-  const addExpenseLabel = isDemoRoom
-    ? 'Read-only demo — start your own group'
+  const addExpenseLabel = !activeRoom
+    ? 'Start Your First Group'
     : !claimedMemberId
     ? 'Unlock seat to add expenses'
     : isPreviewOnly && claimedMemberObj
     ? `Switch to ${claimedMemberObj.name} & Add Expense`
     : 'Add Expense';
 
-  const demoRoom = useMemo(
-    () => ledger.rooms.find((r) => r.id === DEMO_ROOM_ID) ?? activeRoom,
-    [ledger.rooms, activeRoom]
-  );
-  const demoBalances = useMemo(
-    () =>
-      calculateMemberBalances(
-        demoRoom.members,
-        demoRoom.expenses,
-        demoRoom.settlements
-      ),
-    [demoRoom.members, demoRoom.expenses, demoRoom.settlements]
-  );
-
   const showSetupChecklist = Boolean(
-    !isDemoRoom &&
+    activeRoom &&
       claimedMemberObj &&
       !isPreviewOnly &&
       activeRoom.expenses.length === 0 &&
@@ -930,14 +962,15 @@ export default function App() {
         className="flex min-h-screen flex-col"
       >
         <HeaderBar
-          roomName={activeRoom.name}
-          members={activeRoom.members}
+          roomName={activeRoom?.name}
+          members={activeRoom?.members ?? []}
           viewerId={viewerId}
           claimedMemberId={claimedMemberId}
           copiedLink={copiedLink}
           onOpenSeatSwitcher={() => setSeatSwitcherOpen(true)}
           onShareLink={handleShareLink}
           onOpenRoomSettings={() => setRoomSettingsOpen(true)}
+          onCreateGroup={() => setOnboardingStep('create-group')}
         />
 
         <main className="mx-auto w-full max-w-5xl flex-1 px-4 pb-24 pt-5 sm:px-6 lg:pb-12">
@@ -949,8 +982,10 @@ export default function App() {
                 role="status"
                 className="rounded-xl border border-[#B45309]/30 bg-[#FFFBEB] px-3 py-2 text-xs font-medium text-[#92400E]"
               >
-                Can’t reach the Hisaab server. You can browse the last synced
-                group, but changes need a connection.
+                Can’t reach the Hisaab server.{' '}
+                {activeRoom
+                  ? 'You can browse the last synced group, but changes need a connection.'
+                  : 'Check your connection and refresh to create or open a group.'}
               </div>
             )}
 
@@ -970,102 +1005,125 @@ export default function App() {
               </div>
             )}
 
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
-              {/* Left Rail on Desktop / Top Section on Mobile */}
-              <div className="space-y-4 lg:sticky lg:top-[72px] lg:col-span-5">
-                <IdentityBanner
-                  roomId={activeRoom.id}
-                  roomName={activeRoom.name}
-                  groupType={activeRoom.groupType}
-                  members={activeRoom.members}
-                  balances={balances}
-                  totalGroupSpendPaise={totalGroupSpendPaise}
-                  viewerId={viewerId}
-                  claimedMemberId={claimedMemberId}
-                  onClaimMember={handleClaimMember}
-                  onSwitchBackToClaimed={() => {
-                    if (claimedMemberId) handleChangeViewer(claimedMemberId);
-                  }}
-                  onStartNewGroup={() => setOnboardingStep('create-group')}
-                />
-
-                {showSetupChecklist && claimedMemberObj && (
-                  <GroupSetupChecklist
+            {!activeRoom ? (
+              <section className="mx-auto max-w-lg rounded-3xl border border-[#E7E5DF] bg-white p-6 text-center shadow-xs sm:p-8">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#666666]">
+                  Shared Bill &amp; UPI Ledger
+                </p>
+                <h1 className="mt-2 text-xl font-bold tracking-tight text-[#111111]">
+                  No group open yet
+                </h1>
+                <p className="mt-2 text-sm leading-relaxed text-[#666666]">
+                  Create a ledger for your flat, trip, friend circle, or dinner outing in 15 seconds — or open an invite link shared by a friend.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setOnboardingStep('create-group')}
+                  className="mt-5 inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl bg-[#111111] px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#262626]"
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  <span>Start Your First Group</span>
+                </button>
+              </section>
+            ) : (
+              <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
+                {/* Left Rail on Desktop / Top Section on Mobile */}
+                <div className="space-y-4 lg:sticky lg:top-[72px] lg:col-span-5">
+                  <IdentityBanner
                     roomId={activeRoom.id}
                     roomName={activeRoom.name}
-                    claimedMember={claimedMemberObj}
-                    allMembers={activeRoom.members}
-                    createdPins={createdPinsByRoom[activeRoom.id]}
-                    onAddExpense={() => {
-                      setEditingExpense(null);
+                    groupType={activeRoom.groupType}
+                    members={activeRoom.members}
+                    balances={balances}
+                    totalGroupSpendPaise={totalGroupSpendPaise}
+                    viewerId={viewerId}
+                    claimedMemberId={claimedMemberId}
+                    onClaimMember={handleClaimMember}
+                    onSwitchBackToClaimed={() => {
+                      if (claimedMemberId) handleChangeViewer(claimedMemberId);
+                    }}
+                    onStartNewGroup={() => setOnboardingStep('create-group')}
+                  />
+
+                  {showSetupChecklist && claimedMemberObj && (
+                    <GroupSetupChecklist
+                      roomId={activeRoom.id}
+                      roomName={activeRoom.name}
+                      inviteKey={activeInviteKey}
+                      claimedMember={claimedMemberObj}
+                      allMembers={activeRoom.members}
+                      createdPins={createdPinsByRoom[activeRoom.id]}
+                      onAddExpense={() => {
+                        setEditingExpense(null);
+                        setExpenseSheetOpen(true);
+                      }}
+                      onOpenSeatSwitcher={() => setSeatSwitcherOpen(true)}
+                      onDismiss={() =>
+                        setDismissedChecklistRooms((prev) => ({
+                          ...prev,
+                          [activeRoom.id]: true,
+                        }))
+                      }
+                    />
+                  )}
+
+                  <BalanceSummary
+                    members={activeRoom.members}
+                    viewerId={viewerId}
+                    isPreviewOnly={isPreviewOnly}
+                    balances={balances}
+                    transfers={transfers}
+                    settlements={activeRoom.settlements}
+                    totalGroupSpendPaise={totalGroupSpendPaise}
+                    onOpenPayModal={(transfer) =>
+                      setSettleModalState({ transfer, mode: 'pay' })
+                    }
+                    onOpenReceiveModal={(transfer) =>
+                      setSettleModalState({ transfer, mode: 'receive' })
+                    }
+                    onOpenNudgeModal={(transfer) => setNudgingTransfer(transfer)}
+                    onConfirmPending={handleConfirmPending}
+                    onRejectPending={handleRejectPending}
+                    onUpdateMemberUpi={handleUpdateMemberUpi}
+                    onCopyWhatsApp={handleCopyWhatsApp}
+                    copiedWhatsApp={copiedWhatsApp}
+                  />
+
+                  {/* Desktop Primary CTA inside Left Rail */}
+                  <div className="hidden lg:block">
+                    <button
+                      type="button"
+                      onClick={handlePrimaryCtaClick}
+                      className={`flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl px-4 py-3 text-sm font-semibold transition-colors active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111] ${
+                        isPreviewOnly
+                          ? 'border border-[#111111] bg-white text-[#111111] hover:bg-[#111111] hover:text-white'
+                          : 'bg-[#111111] text-white hover:bg-[#262626]'
+                      }`}
+                    >
+                      <Plus className="h-4 w-4" aria-hidden="true" />
+                      <span>{addExpenseLabel}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Right Column on Desktop / Feed below on Mobile */}
+                <div className="lg:col-span-7">
+                  <ExpenseFeed
+                    members={activeRoom.members}
+                    expenses={activeRoom.expenses}
+                    settlements={activeRoom.settlements}
+                    auditLogs={activeRoom.auditLogs}
+                    viewerId={viewerId}
+                    isPreviewOnly={isPreviewOnly}
+                    onEditExpense={(expense) => {
+                      setEditingExpense(expense);
                       setExpenseSheetOpen(true);
                     }}
-                    onOpenSeatSwitcher={() => setSeatSwitcherOpen(true)}
-                    onDismiss={() =>
-                      setDismissedChecklistRooms((prev) => ({
-                        ...prev,
-                        [activeRoom.id]: true,
-                      }))
-                    }
+                    onDeleteExpense={handleDeleteExpense}
                   />
-                )}
-
-                <BalanceSummary
-                  members={activeRoom.members}
-                  viewerId={viewerId}
-                  isPreviewOnly={isPreviewOnly}
-                  balances={balances}
-                  transfers={transfers}
-                  settlements={activeRoom.settlements}
-                  totalGroupSpendPaise={totalGroupSpendPaise}
-                  onOpenPayModal={(transfer) =>
-                    setSettleModalState({ transfer, mode: 'pay' })
-                  }
-                  onOpenReceiveModal={(transfer) =>
-                    setSettleModalState({ transfer, mode: 'receive' })
-                  }
-                  onOpenNudgeModal={(transfer) => setNudgingTransfer(transfer)}
-                  onConfirmPending={handleConfirmPending}
-                  onRejectPending={handleRejectPending}
-                  onUpdateMemberUpi={handleUpdateMemberUpi}
-                  onCopyWhatsApp={handleCopyWhatsApp}
-                  copiedWhatsApp={copiedWhatsApp}
-                />
-
-                {/* Desktop Primary CTA inside Left Rail */}
-                <div className="hidden lg:block">
-                  <button
-                    type="button"
-                    onClick={handlePrimaryCtaClick}
-                    className={`flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl px-4 py-3 text-sm font-semibold transition-colors active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111] ${
-                      isPreviewOnly
-                        ? 'border border-[#111111] bg-white text-[#111111] hover:bg-[#111111] hover:text-white'
-                        : 'bg-[#111111] text-white hover:bg-[#262626]'
-                    }`}
-                  >
-                    <Plus className="h-4 w-4" aria-hidden="true" />
-                    <span>{addExpenseLabel}</span>
-                  </button>
                 </div>
               </div>
-
-              {/* Right Column on Desktop / Feed below on Mobile */}
-              <div className="lg:col-span-7">
-                <ExpenseFeed
-                  members={activeRoom.members}
-                  expenses={activeRoom.expenses}
-                  settlements={activeRoom.settlements}
-                  auditLogs={activeRoom.auditLogs}
-                  viewerId={viewerId}
-                  isPreviewOnly={isPreviewOnly}
-                  onEditExpense={(expense) => {
-                    setEditingExpense(expense);
-                    setExpenseSheetOpen(true);
-                  }}
-                  onDeleteExpense={handleDeleteExpense}
-                />
-              </div>
-            </div>
+            )}
           </div>
         </main>
 
@@ -1075,9 +1133,9 @@ export default function App() {
             type="button"
             onClick={handlePrimaryCtaClick}
             className={`mx-auto flex min-h-[46px] w-full max-w-[480px] items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-colors active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111] ${
-              isPreviewOnly
-                ? 'border border-[#111111] bg-white text-[#111111] hover:bg-[#111111] hover:text-white'
-                : 'bg-[#111111] text-white hover:bg-[#262626]'
+              !activeRoom || !isPreviewOnly
+                ? 'bg-[#111111] text-white hover:bg-[#262626]'
+                : 'border border-[#111111] bg-white text-[#111111] hover:bg-[#111111] hover:text-white'
             }`}
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
@@ -1086,7 +1144,7 @@ export default function App() {
         </div>
       </div>
 
-      {expenseSheetOpen && (
+      {activeRoom && expenseSheetOpen && (
         <AddExpenseSheet
           members={activeRoom.members}
           viewerId={claimedMemberId ?? viewerId}
@@ -1099,7 +1157,8 @@ export default function App() {
         />
       )}
 
-      {settleModalState &&
+      {activeRoom &&
+        settleModalState &&
         settleFromMember &&
         settleToMember &&
         settleMaxAllowablePaise > 0 && (
@@ -1115,7 +1174,7 @@ export default function App() {
           />
         )}
 
-      {nudgingTransfer && nudgeFromMember && nudgeToMember && (
+      {activeRoom && nudgingTransfer && nudgeFromMember && nudgeToMember && (
         <NudgeModal
           roomId={activeRoom.id}
           inviteKey={activeInviteKey}
@@ -1129,7 +1188,7 @@ export default function App() {
         />
       )}
 
-      {seatSwitcherOpen && (
+      {activeRoom && seatSwitcherOpen && (
         <SeatSwitcherModal
           roomId={activeRoom.id}
           roomName={activeRoom.name}
@@ -1145,7 +1204,7 @@ export default function App() {
         />
       )}
 
-      {roomSettingsOpen && (
+      {activeRoom && roomSettingsOpen && (
         <RoomSettingsModal
           rooms={ledger.rooms}
           activeRoom={activeRoom}
@@ -1163,16 +1222,10 @@ export default function App() {
       {onboardingStep && (
         <OnboardingModal
           initialStep={onboardingStep}
-          demoRoomName={demoRoom.name}
-          demoMembers={demoRoom.members}
-          demoBalances={demoBalances}
           onClose={() => {
             markOnboardingCompleted();
             setOnboardingStep(null);
           }}
-          onQuickEnterDemo={(memberId, pin) =>
-            handleClaimMember(memberId, pin, demoRoom.id)
-          }
           onCreateRoom={handleCreateRoom}
         />
       )}

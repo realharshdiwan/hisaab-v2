@@ -2,7 +2,6 @@ import { Camera, Check, Eye, Lock, Pencil, ShieldCheck, Trash2, X } from 'lucide
 import { useRef, useState } from 'react';
 import { compressImageFileToAvatarDataUrl } from '../lib/avatar.ts';
 import { formatINR } from '../lib/money.ts';
-import { DEMO_MEMBER_PINS, DEMO_ROOM_ID } from '../lib/seed.ts';
 import { isValidUpiId } from '../lib/upi.ts';
 import type { Member, MemberBalance } from '../types/ledger.ts';
 import { MemberAvatar } from './MemberAvatar.tsx';
@@ -60,12 +59,9 @@ export function SeatSwitcherModal({
   const balanceById = new Map<string, number>(
     balances.map((b) => [b.memberId, b.netPaise])
   );
-  const isDemoRoom = roomId === DEMO_ROOM_ID;
   const pinTarget = pinTargetId
     ? members.find((m) => m.id === pinTargetId)
     : undefined;
-  const demoHintPin =
-    isDemoRoom && pinTarget ? DEMO_MEMBER_PINS[pinTarget.id] : undefined;
 
   const handlePinSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -220,11 +216,6 @@ export function SeatSwitcherModal({
                   {submittingPin ? 'Unlocking...' : 'Verify & Unlock'}
                 </button>
               </div>
-              {demoHintPin && (
-                <p className="font-mono-nums text-[11px] text-[#666666]">
-                  Demo PIN for {pinTarget.name}: {demoHintPin}
-                </p>
-              )}
               {pinError && (
                 <p role="alert" className="text-xs font-medium text-[#B91C1C]">
                   {pinError}

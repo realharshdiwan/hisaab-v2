@@ -38,6 +38,7 @@ interface DraftMember {
   id: string;
   name: string;
   upiId: string;
+  avatarUrl?: string;
   pin: string;
   isNew: boolean;
   hasActivity: boolean;
@@ -79,6 +80,7 @@ export function RoomSettingsModal({
       id: m.id,
       name: m.name,
       upiId: m.upiId ?? '',
+      avatarUrl: m.avatarUrl,
       pin: '',
       isNew: false,
       hasActivity: memberIdsWithActivity.has(m.id),
@@ -103,6 +105,11 @@ export function RoomSettingsModal({
   const claimedMember = claimedMemberId
     ? activeRoom.members.find((m) => m.id === claimedMemberId)
     : undefined;
+  const ownerId = activeRoom.ownerId ?? activeRoom.members[0]?.id;
+  const ownerName =
+    activeRoom.members.find((m) => m.id === ownerId)?.name ?? 'the group owner';
+  const isOwner = Boolean(claimedMemberId && claimedMemberId === ownerId);
+  const isEditLocked = mode === 'edit' && !isOwner;
 
   const switchToMode = (nextMode: ModalMode) => {
     setErrorMsg(null);
@@ -136,6 +143,7 @@ export function RoomSettingsModal({
           id: m.id,
           name: m.name,
           upiId: m.upiId ?? '',
+          avatarUrl: m.avatarUrl,
           pin: '',
           isNew: false,
           hasActivity: memberIdsWithActivity.has(m.id),
@@ -188,6 +196,10 @@ export function RoomSettingsModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isEditLocked) {
+      setErrorMsg(`Only ${ownerName} can edit group settings or members.`);
+      return;
+    }
     const cleanRoomName = roomName.trim();
     if (!cleanRoomName) {
       setErrorMsg('Enter a group name.');
@@ -235,6 +247,7 @@ export function RoomSettingsModal({
         id: dm.id,
         name,
         upiId: upi || undefined,
+        avatarUrl: dm.avatarUrl,
         hasPin: true,
       });
       createdMembers.push({
@@ -431,6 +444,12 @@ export function RoomSettingsModal({
                 + New Group
               </button>
             </div>
+
+            {isEditLocked && (
+              <p className="rounded-xl border border-[#E7E5DF] bg-[#F6F6F3] px-3.5 py-2.5 text-xs text-[#555555]">
+                Only <span className="font-semibold text-[#111111]">{ownerName}</span> can edit group details or members. You can still update your own Seat PIN below or start a <span className="font-semibold text-[#111111]">+ New Group</span>.
+              </p>
+            )}
 
             <div>
               <p className="text-xs font-medium text-[#666666]">Group Type</p>
@@ -704,10 +723,14 @@ export function RoomSettingsModal({
           <div className="border-t border-[#E7E5DF] bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
             <button
               type="submit"
-              disabled={saving}
+              disabled={saving || isEditLocked}
               className="min-h-[48px] w-full rounded-xl bg-[#111111] px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#262626] disabled:opacity-50"
             >
-              {mode === 'create' ? 'Create Group' : 'Save Group Changes'}
+              {mode === 'create'
+                ? 'Create Group'
+                : isEditLocked
+                ? `Only ${ownerName} Can Edit`
+                : 'Save Group Changes'}
             </button>
           </div>
         </form>

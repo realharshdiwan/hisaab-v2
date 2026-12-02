@@ -1,8 +1,7 @@
-import { ArrowRight, Lock, ShieldCheck, Sparkles } from 'lucide-react';
+import { ArrowRight, Lock, ShieldCheck } from 'lucide-react';
 import { useState } from 'react';
 import { formatINR } from '../lib/money.ts';
 import { getGroupTypeLabel } from '../lib/onboarding.ts';
-import { DEMO_MEMBER_PINS, DEMO_ROOM_ID } from '../lib/seed.ts';
 import type { GroupType, Member, MemberBalance } from '../types/ledger.ts';
 import { MemberAvatar } from './MemberAvatar.tsx';
 
@@ -48,7 +47,6 @@ export function IdentityBanner({
 
   const isPreviewMode = Boolean(claimed && viewer && claimed.id !== viewer.id);
   const isUnclaimed = !claimed;
-  const isDemoRoom = roomId === DEMO_ROOM_ID;
 
   if (!isUnclaimed && !isPreviewMode) {
     return null;
@@ -90,8 +88,6 @@ export function IdentityBanner({
   const pinTarget = pinTargetId
     ? members.find((m) => m.id === pinTargetId)
     : undefined;
-  const demoHintPin =
-    isDemoRoom && pinTarget ? DEMO_MEMBER_PINS[pinTarget.id] : undefined;
 
   return (
     <section
@@ -148,26 +144,6 @@ export function IdentityBanner({
               {submitting ? 'Unlocking...' : 'Unlock'}
             </button>
           </div>
-
-          {demoHintPin && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#F6F6F3] px-3 py-2">
-              <span className="font-mono-nums text-[11px] text-[#666666]">
-                Demo PIN for {pinTarget.name}: {demoHintPin}
-              </span>
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={() => {
-                  setPinInput(demoHintPin);
-                  void submitPin(pinTarget.id, demoHintPin);
-                }}
-                className="inline-flex min-h-[30px] items-center gap-1 rounded-lg bg-white px-2.5 text-[11px] font-semibold text-[#111111] ring-1 ring-[#E7E5DF] hover:ring-[#111111]"
-              >
-                <Sparkles className="h-3 w-3" aria-hidden="true" />
-                <span>Quick-fill {demoHintPin}</span>
-              </button>
-            </div>
-          )}
 
           {pinError && (
             <p role="alert" className="text-xs font-medium text-[#B91C1C]">
@@ -228,15 +204,9 @@ export function IdentityBanner({
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E7E5DF] pt-2.5">
-            {isDemoRoom ? (
-              <p className="font-mono-nums text-[11px] text-[#666666]">
-                Demo PINs · Arjun 1111 · Rohan 2222 · Kabir 3333 · Dev 4444
-              </p>
-            ) : (
-              <p className="text-[11px] text-[#666666]">
-                Ask your group creator if you forgot your seat PIN.
-              </p>
-            )}
+            <p className="text-[11px] text-[#666666]">
+              Ask your group creator if you forgot your seat PIN.
+            </p>
             <button
               type="button"
               onClick={onStartNewGroup}
