@@ -19,6 +19,7 @@ import { GROUP_TYPE_OPTIONS, generateSeatPin } from '../lib/onboarding.ts';
 import { createId } from '../lib/storage.ts';
 import { isValidUpiId } from '../lib/upi.ts';
 import type { GroupType } from '../types/ledger.ts';
+import { HisaabLogo } from './HisaabLogo.tsx';
 import { MemberAvatar } from './MemberAvatar.tsx';
 
 export type OnboardingStartStep = 'welcome' | 'create-group';
@@ -236,7 +237,9 @@ export function OnboardingModal({
         {/* Header */}
         <div className="flex items-center justify-between gap-2 border-b border-[#E7E5DF] px-5 py-3.5">
           <div className="flex min-w-0 items-center gap-2">
-            {step !== 'welcome' && (
+            {step === 'welcome' ? (
+              <HisaabLogo size={36} className="shrink-0" />
+            ) : (
               <button
                 type="button"
                 onClick={() => {

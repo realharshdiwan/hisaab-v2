@@ -28,6 +28,15 @@ export default async function handler(
   req: IncomingMessage,
   res: ServerResponse
 ): Promise<void> {
+  const rawUrl = req.url ?? '/';
+  const parsed = new URL(rawUrl, 'http://localhost');
+  const rewrittenPath = parsed.searchParams.get('__path');
+  if (rewrittenPath !== null) {
+    parsed.searchParams.delete('__path');
+    const qs = parsed.searchParams.toString();
+    req.url = `/api/${rewrittenPath.replace(/^\/+/, '')}${qs ? `?${qs}` : ''}`;
+  }
+
   const app = await getApp();
   await new Promise<void>((resolve) => {
     const done = () => resolve();

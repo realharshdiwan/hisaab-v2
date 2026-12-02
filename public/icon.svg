@@ -1,6 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
-  <rect width="512" height="512" rx="112" fill="#111111"/>
-  <rect x="108" y="96" width="296" height="320" rx="32" fill="#FAFAF9"/>
-  <path d="M168 184h176M168 228h176M184 228c38 0 64 20 64 52 0 32-26 52-64 52h-16l92 84" stroke="#111111" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="348" cy="348" r="24" fill="#15803D"/>
+  <defs>
+    <linearGradient id="hisaab-bg" x1="64" y1="32" x2="448" y2="480" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1C1C1C"/>
+      <stop offset="100%" stop-color="#0B0B0B"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="116" fill="url(#hisaab-bg)"/>
+  <rect x="2" y="2" width="508" height="508" rx="114" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="4"/>
+  <!-- Indian Rupee (₹) Mark -->
+  <path d="M168 144H344" stroke="#FAFAF9" stroke-width="36" stroke-linecap="round"/>
+  <path d="M168 212H344" stroke="#22C55E" stroke-width="36" stroke-linecap="round"/>
+  <path d="M224 144C276 144 300 176 300 214C300 256 268 286 214 286H176L312 392" stroke="#FAFAF9" stroke-width="36" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

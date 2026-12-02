@@ -36,7 +36,7 @@
    ```
 4. Open `http://localhost:3000`.
 
-The app supports both a single Node server (Express + Vite + WebSockets) and Vercel serverless functions (`api/[...route].ts` + `vercel.json`) with automatic polling fallback.
+The app supports both a single Node server (Express + Vite + WebSockets) and Vercel serverless functions (`api/index.ts` + `vercel.json`) with automatic polling fallback.
 
 ## Scripts
 
@@ -48,7 +48,7 @@ The app supports both a single Node server (Express + Vite + WebSockets) and Ver
 
 ## Production notes
 
-- **Vercel / Serverless:** `vercel.json` routes `/api/*` to `api/[...route].ts` and serves the built SPA from `dist/`. Configure `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in Vercel environment variables for persistent storage across function invocations (without Supabase, serverless functions fall back to ephemeral `/tmp` storage). The client automatically switches from WebSockets to polling when deployed on serverless hosts.
+- **Vercel / Serverless:** `vercel.json` routes `/api/*` to `api/index.ts` and serves the built SPA from `dist/`. Configure `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in Vercel environment variables for persistent storage across function invocations (without Supabase, serverless functions fall back to ephemeral `/tmp` storage). The client automatically switches from WebSockets to polling when deployed on serverless hosts.
 - **Node host (Render, Railway, Fly.io, VPS):** Run `npm run build && npm start` for long-lived WebSocket support alongside `/api/*`.
 - Set `TRUST_PROXY=1` when behind a reverse proxy so PIN rate limiting sees the real client IP.
 - Sessions expire after `SESSION_TTL_DAYS` (default 30). Changing a PIN revokes that member's other sessions.

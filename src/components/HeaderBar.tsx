@@ -1,5 +1,6 @@
 import { Check, ChevronDown, Plus, Share2, SlidersHorizontal } from 'lucide-react';
 import type { Member } from '../types/ledger.ts';
+import { HisaabLogo } from './HisaabLogo.tsx';
 import { MemberAvatar } from './MemberAvatar.tsx';
 import { PWAInstallButton } from './PWAInstallButton.tsx';
 
@@ -32,11 +33,14 @@ export function HeaderBar({
   return (
     <header className="sticky top-0 z-30 h-[52px] border-b border-[#E7E5DF] bg-[#F6F6F3]/90 backdrop-blur-md">
       <div className="mx-auto flex h-full w-full max-w-5xl items-center justify-between gap-3 px-4 sm:px-6">
-        {/* Zone 1: Brand wordmark + Group switcher */}
-        <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
-          <span className="shrink-0 whitespace-nowrap text-base font-bold tracking-tight text-[#111111]">
-            Hisaab
-          </span>
+        {/* Zone 1: Brand mark + wordmark + Group switcher */}
+        <div className="flex min-w-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
+            <HisaabLogo size={26} className="shrink-0" />
+            <span className="whitespace-nowrap text-base font-bold tracking-tight text-[#111111]">
+              Hisaab
+            </span>
+          </div>
           {roomName && (
             <>
               <span className="text-[#CFCBC2]" aria-hidden="true">
